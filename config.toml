@@ -1,0 +1,7 @@
+# Optional: puts Streamlit's built-in colours (checkbox ticks, radio dots, focus rings) on the app's dark palette.
+[theme]
+base = "dark"
+primaryColor = "#2dd4bf"
+backgroundColor = "#05060a"
+secondaryBackgroundColor = "#0c0d13"
+textColor = "#f1f2f6"
