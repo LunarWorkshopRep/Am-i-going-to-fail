@@ -41,6 +41,7 @@ TAB_LABELS = {"without_grades": "Without grades", "with_grades": "With grades"}
 ALGORITHMS = {"decision_tree": "Decision Tree", "random_forest": "Random Forest",
               "logistic_regression": "Logistic Regression"}
 COMPARE = "Compare all three"
+GITHUB_URL = "https://github.com/LunarWorkshopRep/Am-i-going-to-fail"
 REQUIRED_BUNDLE_KEYS = ("model", "feature_names", "encoding", "threshold", "algorithm",
                         "model_name", "scenario_label", "use_period_grades")
 APP_DIR = Path(__file__).resolve().parent
@@ -130,9 +131,12 @@ FIELDS = {
 }
 
 # Period grades, asked only in the "with previous grades" tab.
+# The survey takes each period grade as a score out of 100. The models were trained on grades out of 20,
+# so the app converts it with   grade = score / GRADE_SCALE   (for example 77 -> 15.4). Nothing is rounded.
+GRADE_SCALE = 5
 GRADES = {
-    "G1": dict(label="First period grade (G1)", short="G1", hint="Grade from the first period, 0 to 20."),
-    "G2": dict(label="Second period grade (G2)", short="G2", hint="Grade from the second period, 0 to 20."),
+    "G1": dict(label="First period grade (G1)", short="G1", hint="Your score for the first period, 0 to 100."),
+    "G2": dict(label="Second period grade (G2)", short="G2", hint="Your score for the second period, 0 to 100."),
 }
 
 # (title, subtitle, fields, columns per row)
@@ -248,9 +252,9 @@ def to_row(record: dict, bundle: dict) -> dict:
         if col not in skip:
             for level in nominal_levels(bundle, col):
                 row[f"{col}_{level}"] = int(record[col] == level)
-    if bundle["use_period_grades"]:                      # period grades are plain whole numbers
+    if bundle["use_period_grades"]:                      # period grades keep their decimals (score / 5)
         for g in GRADES:
-            row[g] = int(record[g])
+            row[g] = float(record[g])
     return row
 
 
@@ -261,7 +265,10 @@ def to_frame(records: list, bundle: dict) -> pd.DataFrame:
     extra = [c for c in X.columns if c not in names]
     if missing or extra:
         raise ValueError(f"encoded columns do not match the model. missing={missing} extra={extra}")
-    return X[names].astype("int64")                      # the model's exact column order
+    X = X[names].copy()                                  # the model's exact column order
+    for c in names:                                      # whole numbers everywhere, except the grades (e.g. 15.4)
+        X[c] = X[c].astype("float64" if c in GRADES else "int64")
+    return X
 
 
 def risk_of(model, X: pd.DataFrame) -> np.ndarray:
@@ -613,7 +620,7 @@ def drivers_html(res: dict, is_best: bool) -> str:
             sign = "+" if d > 0 else "\u2212"
             value = f"{sign}{round(abs(d))} pts" if is_pts else f"{sign}{abs(d):.2f}"
             label = FIELDS[field]["short"] if field in FIELDS else GRADES[field]["short"]
-            shown = option_text(field, res["record"][field]) if field in FIELDS else str(res["record"][field])
+            shown = option_text(field, res["record"][field]) if field in FIELDS else f'{round(res["record"][field] * GRADE_SCALE)} / 100'
             rows += (f'<div class="row"><span class="n">{esc(label)}<small>{esc(shown)}</small></span>'
                      f'<div class="meter"><span class="mid"></span>'
                      f'<i style="left:{left:.1f}%;width:{w:.1f}%;background:{col}"></i></div>'
@@ -670,26 +677,32 @@ def predictions_document(scen: str, shown: list, bundles: dict, best, scores=Non
 # colour (mint for tab 1, violet for tab 2) so it stands out on the black page. Neither red nor white.
 UI_CSS = """
 <style>
-/* ---- tab bar */
-[data-baseweb="tab-list"]{display:flex!important;gap:6px!important;justify-content:center;width:max-content;max-width:100%;
-margin:6px auto 26px!important;padding:5px!important;background:#0a0b10!important;border:1px solid rgba(255,255,255,.09);border-radius:99px;overflow-x:auto;
-box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 12px 34px rgba(0,0,0,.5)}
+/* ---- pill navigation: the tabs and the algorithm picker share one look, taken from the reference image.
+   A dark capsule holds the choices. The chosen one is an orange pill with dark text, the others are muted text. */
+[data-baseweb="tab-list"],[data-testid="stRadio"] [role="radiogroup"]{display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important;
+width:max-content;max-width:100%;margin:6px auto 22px!important;padding:6px!important;background:#0c0d12!important;border:1px solid rgba(255,255,255,.08);
+border-radius:99px;overflow-x:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 12px 34px rgba(0,0,0,.5)}
 [data-baseweb="tab-highlight"],[data-baseweb="tab-border"]{display:none!important}
-[data-baseweb="tab"]{height:auto!important;min-height:0!important;padding:10px 28px!important;margin:0!important;border-radius:99px!important;
-background:var(--tab-soft)!important;border:1px solid var(--tab-edge)!important;color:var(--tab-text)!important;
-font-family:'DM Sans',sans-serif!important;font-weight:600!important;font-size:15px!important;white-space:nowrap;cursor:pointer;transition:filter .15s,box-shadow .15s}
-[data-baseweb="tab"] *{color:inherit!important;font:inherit!important;margin:0!important}
-[data-baseweb="tab"]:hover{filter:brightness(1.25)}
-[data-baseweb="tab"]:focus-visible{outline:2px solid var(--tab-text)!important;outline-offset:2px}
-[data-baseweb="tab"][aria-selected="true"]{background:linear-gradient(135deg,var(--tab-a),var(--tab-b))!important;border-color:transparent!important;
-color:var(--tab-ink)!important;box-shadow:0 0 24px var(--tab-glow)}
-[data-baseweb="tab"]:nth-of-type(1){--tab-text:#5eead4;--tab-soft:rgba(45,212,191,.13);--tab-edge:rgba(45,212,191,.5);
---tab-a:#5eead4;--tab-b:#38bdf8;--tab-ink:#03161a;--tab-glow:rgba(56,189,248,.38)}
-[data-baseweb="tab"]:nth-of-type(2){--tab-text:#c4b5fd;--tab-soft:rgba(139,108,255,.15);--tab-edge:rgba(139,108,255,.55);
---tab-a:#a78bfa;--tab-b:#6d8bff;--tab-ink:#0b0720;--tab-glow:rgba(139,108,255,.42)}
+[data-baseweb="tab"],[data-testid="stRadio"] label[data-baseweb="radio"]{height:auto!important;min-height:0!important;margin:0!important;padding:11px 26px!important;
+border-radius:99px!important;background:transparent!important;border:0!important;color:#9ea2bb!important;font-family:'DM Sans',sans-serif!important;
+font-weight:600!important;font-size:15px!important;white-space:nowrap;cursor:pointer;transition:color .15s,background .15s,box-shadow .15s}
+[data-baseweb="tab"] *,[data-testid="stRadio"] label[data-baseweb="radio"] *{color:inherit!important;font:inherit!important;margin:0!important}
+[data-baseweb="tab"]:hover,[data-testid="stRadio"] label[data-baseweb="radio"]:hover{color:#e4e6f0!important}
+[data-baseweb="tab"]:focus-visible{outline:2px solid #ffbf63!important;outline-offset:2px}
+[data-baseweb="tab"][aria-selected="true"]{background:linear-gradient(165deg,#ffbf63,#ff8d3c)!important;color:#351000!important;box-shadow:0 6px 22px rgba(255,141,60,.3)}
 [data-baseweb="tab-panel"]{padding-top:0!important}
-/* ---- algorithm picker */
-[data-testid="stRadio"] label p{font-family:'DM Sans',sans-serif!important;font-size:15px!important;color:var(--text)!important}
+/* radio only: hide the native input (the label still toggles it), hide the round dot, mark the chosen option
+   (the :has rules are kept apart from the tab rules on purpose) */
+[data-testid="stRadio"] label[data-baseweb="radio"] input{position:absolute!important;opacity:0!important;width:0!important;height:0!important;margin:0!important}
+[data-testid="stRadio"] label[data-baseweb="radio"]>div:not(:has([data-testid="stMarkdownContainer"])){display:none!important}
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked){background:linear-gradient(165deg,#ffbf63,#ff8d3c)!important;color:#351000!important;box-shadow:0 6px 22px rgba(255,141,60,.3)}
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked):hover{color:#351000!important}
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:focus-visible){outline:2px solid #ffbf63!important;outline-offset:2px}
+/* ---- title link and grade conversion note */
+.hero-link{display:block;margin-top:10px}
+.hero-link a{color:#ffc46b!important;font-weight:600;font-size:14px;text-decoration:none;border-bottom:1px solid rgba(255,196,107,.4)}
+.hero-link a:hover{color:#ffd9a0!important;border-bottom-color:#ffd9a0}
+.conv{color:var(--muted);font-size:13px;margin-top:10px}.conv b{color:var(--text)}
 /* ---- How to improve: checklist card */
 [class*="st-key-improve_"]{background:linear-gradient(165deg,var(--card-top),var(--card-bot));border:1px solid var(--line);border-radius:24px;
 padding:22px 24px 16px!important;margin-top:14px;gap:.3rem!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 50px rgba(0,0,0,.45)}
@@ -755,8 +768,12 @@ def grade_card(scen: str, field: str) -> None:
     with st.container(key=f"card_{scen}_{field}"):
         st.markdown(f'<span class="lbl">{esc(spec["label"])}</span><div class="hint">{esc(spec["hint"])}</div>',
                     unsafe_allow_html=True)
-        st.number_input(spec["label"], min_value=0, max_value=20, step=1, value=None,
-                        placeholder="0 to 20", key=f"{scen}_grade_{field}", label_visibility="collapsed")
+        st.number_input(spec["label"], min_value=0, max_value=100, step=1, value=None,
+                        placeholder="0 to 100", key=f"{scen}_grade_{field}", label_visibility="collapsed")
+        score_in = st.session_state.get(f"{scen}_grade_{field}")
+        if score_in is not None:                         # show the conversion the model will use
+            st.markdown(f'<div class="conv">Used by the model as <b>{score_in / GRADE_SCALE:g}</b> out of 20 '
+                        f'({score_in} \u00f7 {GRADE_SCALE})</div>', unsafe_allow_html=True)
 
 
 def load_models(scen: str, wanted: list) -> tuple:
@@ -836,7 +853,8 @@ def scenario_panel(scen: str) -> None:
            else "Uses models trained without G1 and G2, so only your habits and background are needed.")
         + "</p></div>", unsafe_allow_html=True)
 
-    choice = st.radio("Algorithm", [COMPARE, *ALGORITHMS.values()], horizontal=True, key=f"{scen}_algo")
+    choice = st.radio("Algorithm", [COMPARE, *ALGORITHMS.values()], horizontal=True, key=f"{scen}_algo",
+                      label_visibility="collapsed")
 
     # all three models are loaded in every case: their success rates decide which one is the best
     bundles, problems = load_models(scen, list(ALGORITHMS))
@@ -844,14 +862,6 @@ def scenario_panel(scen: str) -> None:
         note("warn" if bundles else "err", "Some models cannot be used", " | ".join(problems))
     if not bundles:
         return
-    import sklearn
-    for b in bundles.values():
-        if b.get("sklearn_version") and b["sklearn_version"] != sklearn.__version__:
-            note("warn", "scikit-learn version differs",
-                 f"The model was saved with {b['sklearn_version']}; this app runs {sklearn.__version__}. "
-                 "Install the same version if results look wrong.")
-            break
-
     best = best_algo(bundles)
     chosen = None if choice == COMPARE else next(a for a, n in ALGORITHMS.items() if n == choice)
     shown = [chosen] if chosen in bundles else list(bundles)
@@ -879,7 +889,7 @@ def scenario_panel(scen: str) -> None:
                     question_card(scen, key)
 
     if grades:
-        st.markdown('<div class="sec"><h2>Previous grades</h2><p>Period grades out of 20, as in your transcript.</p></div>',
+        st.markdown('<div class="sec"><h2>Previous grades</h2><p>Scores out of 100 for each period. The app divides them by 5 to get the 0 to 20 grades the models use.</p></div>',
                     unsafe_allow_html=True)
         cols = st.columns(2)
         for col, g in zip(cols, grades):
@@ -906,7 +916,7 @@ def scenario_panel(scen: str) -> None:
         show_document(doc, height)
     else:
         record = {f: next(c for t, c in FIELDS[f]["options"] if t == answers[f]) for f in fields}
-        record.update({g: int(v) for g, v in grade_vals.items()})
+        record.update({g: v / GRADE_SCALE for g, v in grade_vals.items()})   # score out of 100 -> grade out of 20
         try:
             scores = {a: score(record, bundles[a]) for a in shown}
             res = analyse(record, bundles[explained_algo])
@@ -929,7 +939,9 @@ def main() -> None:
     st.markdown(UI_CSS, unsafe_allow_html=True)
     st.markdown('<h1 class="hero">Am I going to fail?</h1>'
                 '<p class="hero-sub">Pick a tab, answer the quick questions and compare three trained models, '
-                'plus what to change first.</p>', unsafe_allow_html=True)
+                'plus what to change first.'
+                f'<span class="hero-link"><a href="{GITHUB_URL}" target="_blank" rel="noopener noreferrer">'
+                'github.com/LunarWorkshopRep/Am-i-going-to-fail</a></span></p>', unsafe_allow_html=True)
 
     tab_a, tab_b = st.tabs([TAB_LABELS["without_grades"], TAB_LABELS["with_grades"]])
     with tab_a:
